@@ -30,7 +30,6 @@ const OVERAGE_WINDOW: &str = "Overage";
 const CREDIT_WINDOW: &str = "Credits";
 
 const REGION: &str = "region";
-const START_URL: &str = "start_url";
 const PROFILE_ARN: &str = "profile_arn";
 const CLIENT_ID: &str = "client_id";
 const CLIENT_SECRET: &str = "client_secret";
@@ -319,26 +318,18 @@ async fn renew(http: &reqwest::Client, base: &str, credential: &Credential) -> R
     })
 }
 
-/// Renews `credential` with AWS, falling back to the login the Kiro CLI holds
-/// now when AWS refuses, as it does once the CLI has signed in again.
+/// Renews `credential` with AWS, or `None` when it holds nothing to renew it
+/// with.
 pub async fn refresh(
     http: &reqwest::Client,
     credential: &Credential,
 ) -> Result<Option<Credential>> {
-    match renew(http, &token_base(credential), credential).await {
-        Ok(renewed) => Ok(Some(renewed)),
-        Err(error) => match current(credential, discover()?) {
-            Some(found) => Ok(Some(found)),
-            None => Err(error),
-        },
+    if credential.refresh_token.is_none() {
+        return Ok(None);
     }
-}
-
-fn current(credential: &Credential, logins: Vec<Discovered>) -> Option<Credential> {
-    logins
-        .into_iter()
-        .map(|found| found.credential)
-        .find(|found| found.get(START_URL) == credential.get(START_URL) && !found.is_expired())
+    renew(http, &token_base(credential), credential)
+        .await
+        .map(Some)
 }
 
 #[derive(Debug, Deserialize)]
@@ -452,7 +443,6 @@ fn stored(path: &Path) -> Result<Vec<Discovered>> {
     };
     for (key, value) in [
         (REGION, token.region),
-        (START_URL, token.start_url),
         (PROFILE_ARN, profile.arn),
         (CLIENT_ID, registration.client_id),
         (CLIENT_SECRET, registration.client_secret),
@@ -563,35 +553,6 @@ mod tests {
         );
         assert_eq!(label(Some("https://view.awsapps.com/start")), "builder-id");
         assert_eq!(label(None), "kiro");
-    }
-
-    #[test]
-    fn a_refused_renewal_takes_the_login_the_cli_holds_for_the_same_start_url() {
-        let stored = Credential::bearer("stored").with(START_URL, "https://one.awsapps.com/start");
-        let login = |token: &str, start_url: &str| Discovered {
-            account: Account::new(Provider::Kiro, "kiro", None),
-            credential: Credential::bearer(token).with(START_URL, start_url),
-        };
-
-        let found = current(
-            &stored,
-            vec![
-                login("other", "https://two.awsapps.com/start"),
-                login("fresh", "https://one.awsapps.com/start"),
-            ],
-        );
-        assert_eq!(
-            found.map(|found| found.access_token).as_deref(),
-            Some("fresh")
-        );
-        assert!(
-            current(
-                &stored,
-                vec![login("other", "https://two.awsapps.com/start")]
-            )
-            .is_none(),
-            "another directory's login is not this account's"
-        );
     }
 
     #[test]
