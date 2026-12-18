@@ -199,7 +199,7 @@ print every raw provider response, with its HTTP status, to stderr.
 | Grok | `GET cli-chat-proxy.grok.com/v1/billing?format=credits` | Credit usage per product, billing period reset |
 | Grok Bot | `POST api2.cursor.sh/aiserver.v1.DashboardService/GetSandUsageStatus` | Included usage percent for the current period, plan label and reset time |
 | Cursor | `GET cursor.com/api/usage-summary` | Included and on-demand usage, billing cycle reset |
-| Kiro | `GET q.<region>.amazonaws.com/getUsageLimits` | Plan credits, overage when it is enabled, plan name and monthly reset |
+| Kiro | `GET q.<region>.amazonaws.com/getUsageLimits` | Plan credits (counted together with the overage cap when overage is enabled), overage, plan name and monthly reset |
 
 Reading usage never spends quota — every endpoint above is a plain read.
 

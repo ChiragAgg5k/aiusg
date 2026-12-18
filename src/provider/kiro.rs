@@ -126,32 +126,30 @@ fn windows(limits: &UsageLimits) -> Vec<Window> {
             .as_deref()
             .unwrap_or(CREDIT_WINDOW);
 
-        windows.extend(
-            window(
+        let used = breakdown
+            .current_usage_with_precision
+            .or(breakdown.current_usage);
+        let limit = breakdown
+            .usage_limit_with_precision
+            .or(breakdown.usage_limit);
+        let spilled = breakdown
+            .current_overages_with_precision
+            .or(breakdown.current_overages);
+        let cap = breakdown
+            .overage_cap_with_precision
+            .or(breakdown.overage_cap);
+        let spill = window(OVERAGE_WINDOW, spilled, cap).filter(|_| overage);
+
+        let allowance = match (&spill, spilled, cap) {
+            (Some(_), Some(spilled), Some(cap)) => window(
                 name,
-                breakdown
-                    .current_usage_with_precision
-                    .or(breakdown.current_usage),
-                breakdown
-                    .usage_limit_with_precision
-                    .or(breakdown.usage_limit),
-            )
-            .map(|window| window.resetting_at(resets_at)),
-        );
-        if overage {
-            windows.extend(
-                window(
-                    OVERAGE_WINDOW,
-                    breakdown
-                        .current_overages_with_precision
-                        .or(breakdown.current_overages),
-                    breakdown
-                        .overage_cap_with_precision
-                        .or(breakdown.overage_cap),
-                )
-                .map(|window| window.resetting_at(resets_at)),
-            );
-        }
+                used.map(|used| used + spilled.max(0.0)),
+                limit.map(|limit| limit + cap),
+            ),
+            _ => window(name, used, limit),
+        };
+        windows.extend(allowance.map(|window| window.resetting_at(resets_at)));
+        windows.extend(spill.map(|window| window.resetting_at(resets_at)));
     }
     windows
 }
@@ -497,13 +495,23 @@ mod tests {
         );
         let windows = windows(&limits);
         assert_eq!(windows.len(), 2);
-        assert!(windows[0].is_exhausted());
+        assert_eq!(windows[0].used_percent, Some(2125.5 / 4500.0 * 100.0));
         assert_eq!(windows[1].name, OVERAGE_WINDOW);
         assert_eq!(windows[1].used_percent, Some(125.5 / 2500.0 * 100.0));
         assert!(
             windows[1].resets_at.is_some(),
             "a breakdown without its own reset takes the account's"
         );
+    }
+
+    #[test]
+    fn spent_credits_read_as_exhausted_once_overage_is_off_or_spent() {
+        for payload in [
+            r#"{"overageConfiguration":{"overageStatus":"DISABLED"},"usageBreakdownList":[{"currentUsageWithPrecision":2000.0,"usageLimitWithPrecision":2000.0,"currentOveragesWithPrecision":0.0,"overageCapWithPrecision":2500.0}]}"#,
+            r#"{"overageConfiguration":{"overageStatus":"ENABLED"},"usageBreakdownList":[{"currentUsageWithPrecision":2000.0,"usageLimitWithPrecision":2000.0,"currentOveragesWithPrecision":2500.0,"overageCapWithPrecision":2500.0}]}"#,
+        ] {
+            assert!(windows(&parsed(payload))[0].is_exhausted(), "for {payload}");
+        }
     }
 
     #[test]
